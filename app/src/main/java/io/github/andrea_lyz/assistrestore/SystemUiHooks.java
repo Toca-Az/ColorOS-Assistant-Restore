@@ -163,7 +163,7 @@ final class SystemUiHooks {
      * ({@code OplusCircleToSearchManagerEx.interceptStartAssistInternal} always returns false), so
      * the service is the only working entry point.
      */
-    private static final class CtsPipeline {
+    static final class CtsPipeline {
         private final Method getService;
         private final Method asInterface;
         private final Method startContextualSearch;
@@ -198,7 +198,7 @@ final class SystemUiHooks {
         }
     }
 
-    private static CtsPipeline resolveCtsPipeline(
+    static CtsPipeline resolveCtsPipeline(
             AssistRestoreModule module, ClassLoader classLoader) {
         try {
             Method getService = Class.forName("android.os.ServiceManager", false, classLoader)

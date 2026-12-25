@@ -1,5 +1,9 @@
 package io.github.andrea_lyz.assistrestore;
 
+import android.content.Context;
+import android.content.Intent;
+import android.provider.Settings;
+
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -42,6 +46,16 @@ final class LauncherHooks {
     private static final String LAUNCHER_GESTURE_CONTRACT = "ab.n";
     private static final String LAUNCHER_GESTURE_METHOD = "c";
 
+    /**
+     * Tablet / taskbar builds route the bottom-centre nav-handle long press through
+     * {@code OplusCuiInputConsumer} in {@code com.android.launcher}, which invokes
+     * {@code Companion.d(int, Context)} to start {@code com.heytap.speechassist}.
+     */
+    private static final String OPLUS_CUI_COMPANION =
+            "com.android.quickstep.inputconsumers.OplusCuiInputConsumer$Companion";
+    private static final String OPLUS_CUI_TRIGGER_METHOD = "d";
+    private static final String SETTING_ASSISTANT = "assistant";
+
     private static final long STATE_SCREEN_PINNING = 1L;
     private static final long STATE_NAV_BAR_HIDDEN = 2L;
     private static final long STATE_NOTIFICATION_PANEL_EXPANDED = 4L;
@@ -65,6 +79,7 @@ final class LauncherHooks {
     }
 
     static void install(AssistRestoreModule module, ClassLoader classLoader) {
+        installTaskbarCuiLongPress(module, classLoader);
         try {
             Method isAssistantGestureDisabled = resolveGestureDisabled(module, classLoader);
             if (isAssistantGestureDisabled == null) {
@@ -123,6 +138,90 @@ final class LauncherHooks {
         } catch (Throwable t) {
             module.logError("hook_failed target=" + QUICK_STEP_CONTRACT
                     + ".isAssistantGestureDisabled", t);
+        }
+    }
+
+    private static void installTaskbarCuiLongPress(
+            AssistRestoreModule module, ClassLoader classLoader) {
+        try {
+            Class<?> companion = Refl.load(classLoader, OPLUS_CUI_COMPANION);
+            if (companion == null) {
+                return;
+            }
+            Method trigger = companion.getDeclaredMethod(
+                    OPLUS_CUI_TRIGGER_METHOD, int.class, Context.class);
+            if (!Modifier.isStatic(trigger.getModifiers())
+                    || trigger.getReturnType() != void.class) {
+                module.logWarn("launcher_cui_unexpected method="
+                        + companion.getName() + "." + trigger.getName());
+                return;
+            }
+            trigger.setAccessible(true);
+            SystemUiHooks.CtsPipeline cts = SystemUiHooks.resolveCtsPipeline(module, classLoader);
+
+            module.hook(trigger)
+                    .setId("launcher_cui_long_press")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        if (!AssistConfig.isEnabled(HookPrefs.get())) {
+                            return chain.proceed();
+                        }
+                        String configured =
+                                AssistConfig.mode(HookPrefs.get(), AssistConfig.ENTRY_HANDLE);
+                        if (AssistConfig.MODE_OEM.equals(configured)) {
+                            return chain.proceed();
+                        }
+                        if (AssistConfig.MODE_NONE.equals(configured)) {
+                            module.logInfo("launcher_cui_long_press_skipped reason=disabled");
+                            return null;
+                        }
+                        Context context = (Context) chain.getArg(1);
+                        if ((AssistConfig.MODE_APP.equals(configured)
+                                || AssistConfig.MODE_CUSTOM.equals(configured))
+                                && context != null) {
+                            Intent intent = TargetIntents.build(
+                                    context, HookPrefs.get(), AssistConfig.ENTRY_HANDLE);
+                            if (intent != null) {
+                                context.startActivity(intent);
+                                module.logInfo("launcher_cui_target_started entry="
+                                        + AssistConfig.ENTRY_HANDLE);
+                                return null;
+                            }
+                        }
+                        if (cts != null && (AssistConfig.MODE_CTS.equals(configured)
+                                || (AssistConfig.MODE_DEFAULT.equals(configured)
+                                        && isGoogleAssistantConfigured(context)))) {
+                            try {
+                                if (cts.trigger()) {
+                                    module.logInfo("launcher_cui_cts_triggered entrypoint="
+                                            + CtsHooks.CONTEXTUAL_SEARCH_ENTRYPOINT);
+                                    return null;
+                                }
+                                module.logWarn("launcher_cui_cts_unavailable reason=no_service");
+                            } catch (Throwable t) {
+                                module.logWarn("launcher_cui_cts_failed " + t);
+                            }
+                        }
+                        return chain.proceed();
+                    });
+            module.logInfo("hook_installed target=" + OPLUS_CUI_COMPANION + "."
+                    + OPLUS_CUI_TRIGGER_METHOD);
+        } catch (Throwable t) {
+            module.logError("hook_failed target=" + OPLUS_CUI_COMPANION + "."
+                    + OPLUS_CUI_TRIGGER_METHOD, t);
+        }
+    }
+
+    private static boolean isGoogleAssistantConfigured(Context context) {
+        if (context == null) {
+            return true;
+        }
+        try {
+            String configured = Settings.Secure.getString(
+                    context.getContentResolver(), SETTING_ASSISTANT);
+            return configured == null || configured.contains(CtsHooks.PKG_GOOGLE);
+        } catch (Throwable t) {
+            return true;
         }
     }
 

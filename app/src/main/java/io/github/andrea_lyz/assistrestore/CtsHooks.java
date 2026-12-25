@@ -39,6 +39,7 @@ final class CtsHooks {
 
     static final String PKG_GOOGLE = "com.google.android.googlequicksearchbox";
     private static final String PKG_SYSTEMUI = "com.android.systemui";
+    private static final String PKG_LAUNCHER = "com.android.launcher";
 
     /** Entry point value SystemUI/style integrations use for the "circle" gesture. */
     static final int CONTEXTUAL_SEARCH_ENTRYPOINT = 2;
@@ -264,7 +265,7 @@ final class CtsHooks {
             return false;
         }
         for (String candidate : packages) {
-            if (PKG_SYSTEMUI.equals(candidate)) {
+            if (PKG_SYSTEMUI.equals(candidate) || PKG_LAUNCHER.equals(candidate)) {
                 return true;
             }
         }
